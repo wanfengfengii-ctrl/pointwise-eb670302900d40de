@@ -5,6 +5,7 @@ from .compaction import arrange
 from .control import Control
 from .cursor import Cursor
 from .delivery import delivery
+from .director import Locations
 from .ingest import commit_batch
 from .journal import Journal
 from .plate import Plate
@@ -41,6 +42,7 @@ class Archive:
         self._missing = state.missing
         self._capture = state.capture
         self._supplement = state.supplement
+        self._locations = Locations(self._run)
 
     def commit(self, batch):
         with self._meta_lock:
@@ -54,11 +56,12 @@ class Archive:
                 self._run = seal_run(self._control, self._run, self._capture)
                 self._capture_wal.retire()
                 self._capture.clear()
+                self._locations.install(self._run)
 
     def snapshot(self, first=None, last=None):
         with self._meta_lock:
             entries = latest(self._run, self._missing, self._capture, self._supplement, first, last)
-            return Cursor(self._plate, entries)
+            return Cursor(self._plate, entries, self._locations)
 
     def compact(self):
         with self._sort_lock:
@@ -66,9 +69,10 @@ class Archive:
                 run, missing = self._run, self._missing
             if run.ready and not missing:
                 return
-            entries = arrange(self._plate, run, missing)
+            entries = arrange(self._plate, run, missing, self._locations)
             with self._meta_lock:
                 self._run = publish_run(self._control, run, entries, ready=True)
+                self._locations.install(self._run)
 
     def deliver(self):
         with self._meta_lock:
